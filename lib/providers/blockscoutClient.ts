@@ -83,10 +83,17 @@ export class BlockscoutApiError extends Error {
         super(message);
         this.name = "BlockscoutApiError";
     }
+
+    get accessDenied(): boolean {
+        return this.status === 401 || this.status === 402 || this.status === 403;
+    }
 }
 
 export class BlockscoutClient {
-    constructor(private readonly fetcher: typeof fetch = fetch) {}
+    constructor(
+        private readonly fetcher: typeof fetch = fetch,
+        private readonly fastFail = false,
+    ) {}
 
     async getAddressCounters(address: string): Promise<BlockscoutCountersResponse> {
         return this.fetchJson<BlockscoutCountersResponse>(
@@ -150,7 +157,7 @@ export class BlockscoutClient {
                 const blockscoutError = toBlockscoutApiError(error, queryName, attempt);
                 lastError = blockscoutError;
 
-                if (!blockscoutError.retryable || attemptIndex === RETRY_DELAYS_MS.length) {
+                if (this.fastFail || !blockscoutError.retryable || attemptIndex === RETRY_DELAYS_MS.length) {
                     throw blockscoutError;
                 }
 
@@ -167,7 +174,7 @@ export class BlockscoutClient {
         attempt: number,
     ): Promise<T> {
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+        const timeout = setTimeout(() => controller.abort(), this.fastFail ? 3000 : REQUEST_TIMEOUT_MS);
 
         try {
             const response = await this.fetcher(url.toString(), {
@@ -183,7 +190,7 @@ export class BlockscoutClient {
                     attempt,
                     status: response.status,
                     statusText: response.statusText,
-                    body: responseText,
+                    body: truncate(responseText),
                 });
 
                 throw new BlockscoutApiError(
@@ -202,7 +209,7 @@ export class BlockscoutClient {
                 console.error("[Base Stats][Blockscout] Invalid JSON response", {
                     queryName,
                     attempt,
-                    body: responseText,
+                    body: truncate(responseText),
                 });
 
                 throw new BlockscoutApiError(

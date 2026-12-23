@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 
 import { BlockscoutAnalyticsProvider } from "../../../../lib/providers/blockscoutAnalyticsProvider";
-import { BlockscoutApiError } from "../../../../lib/providers/blockscoutClient";
+import { BlockscoutApiError, BlockscoutClient } from "../../../../lib/providers/blockscoutClient";
+import { AnkrAnalyticsProvider, AnkrApiError } from "../../../../lib/providers/ankrAnalyticsProvider";
 import { createBaseStatsService } from "../../../../lib/services/baseStatsService";
 import type { BaseStats, ErrorResponse } from "../../../../types/baseStats";
 
@@ -30,9 +31,12 @@ export async function GET(
     }
 
     try {
-        const baseStatsService = createBaseStatsService(
-            new BlockscoutAnalyticsProvider(),
-        );
+        const key = process.env.ANKR_API_KEY?.trim();
+        const fallback = key ? new AnkrAnalyticsProvider(key) : undefined;
+        const baseStatsService = createBaseStatsService(new BlockscoutAnalyticsProvider(
+            new BlockscoutClient(fetch, Boolean(fallback)),
+            fallback,
+        ));
         const result = await baseStatsService.getStatsResult(address);
 
         console.log("[Base Stats][Route] /api/stats completed", {
@@ -46,9 +50,33 @@ export async function GET(
             fallbackReason: result.fallbackReason,
         });
 
-        return NextResponse.json(result.stats, { status: 200 });
+        return NextResponse.json(result.stats, {
+            headers: result.cacheSource === "stale"
+                ? { "X-Base-Stats-Stale-Since": result.cachedAt }
+                : undefined,
+        });
     } catch (error) {
-        if (error instanceof BlockscoutApiError) {
+        console.error("[Base Stats][Route] /api/stats failed", {
+            durationMs: Date.now() - startedAt,
+            providerStatus: error instanceof BlockscoutApiError || error instanceof AnkrApiError
+                ? error.status : undefined,
+            queryName: error instanceof BlockscoutApiError ? error.queryName : undefined,
+            reason: error instanceof Error ? error.message : "Unknown error",
+        });
+
+        if (error instanceof BlockscoutApiError || error instanceof AnkrApiError) {
+            if (error instanceof AnkrApiError ? !error.retryable : error.accessDenied) {
+                return NextResponse.json(
+                    {
+                        error: {
+                            code: "STATS_PROVIDER_UNAVAILABLE",
+                            message: "Base wallet history is temporarily unavailable. Please try again later.",
+                        },
+                    },
+                    { status: 503 },
+                );
+            }
+
             return NextResponse.json(
                 {
                     error: {

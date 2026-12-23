@@ -7,9 +7,11 @@ import type {
     BaseStats,
     BaseStatsCacheSource,
     BaseStatsResult,
+    BaseWalletActivityResult,
 } from "../../types/baseStats";
 
 const CACHE_TTL_MS = 30 * 60 * 1000;
+const STALE_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const CACHE_DIR = path.join(process.cwd(), ".cache", "base-stats");
 const ENABLE_FILE_CACHE = process.env.NODE_ENV !== "production";
 const CACHE_VERSION = "v6";
@@ -18,13 +20,7 @@ type CachedStatsEntry = {
     version: string;
     cachedAt: string;
     stats: BaseStats;
-    method:
-        | "txlist"
-        | "v2-fallback"
-        | "counters-only"
-        | "partial"
-        | "empty-wallet"
-        | "cdp";
+    method: BaseWalletActivityResult["method"];
     attempts: number;
     fallbackReason?: string;
     pagesFetched: number;
@@ -56,7 +52,7 @@ export class BaseStatsService {
         }
 
         const fileEntry = await readFileCache(normalizedAddress);
-        if (fileEntry) {
+        if (fileEntry && getCacheAge(fileEntry) < CACHE_TTL_MS) {
             console.log("[Base Stats][Cache] hit", { address: normalizedAddress, source: "file" });
             setMemoryCache(normalizedAddress, fileEntry);
             return toStatsResult(fileEntry, "file");
@@ -74,7 +70,22 @@ export class BaseStatsService {
             return inFlightRequest;
         }
 
-        const statsPromise = this.loadFreshStats(normalizedAddress);
+        const staleEntry = [memoryEntry, fileEntry].find(
+            (entry) => (entry?.method === "txlist" || entry?.method === "ankr")
+                && getCacheAge(entry) < STALE_CACHE_MAX_AGE_MS,
+        );
+        const statsPromise = this.loadFreshStats(normalizedAddress).catch((error: unknown) => {
+            if (!staleEntry) {
+                throw error;
+            }
+
+            console.warn("[Base Stats][Cache] serving stale stats", {
+                address: normalizedAddress,
+                cachedAt: staleEntry.cachedAt,
+                reason: error instanceof Error ? error.message : "Unknown provider error",
+            });
+            return toStatsResult(staleEntry, "stale");
+        });
         inFlightStatsRequests.set(normalizedAddress, statsPromise);
 
         try {
@@ -137,6 +148,7 @@ function toStatsResult(
     return {
         stats: entry.stats,
         cacheSource,
+        cachedAt: entry.cachedAt,
         method: cacheSource === "fresh" ? entry.method : "cache",
         attempts: entry.attempts,
         fallbackReason: entry.fallbackReason,
@@ -148,7 +160,7 @@ function toStatsResult(
 function setMemoryCache(address: string, entry: CachedStatsEntry): void {
     statsMemoryCache.set(address, {
         ...entry,
-        expiresAt: Date.now() + CACHE_TTL_MS,
+        expiresAt: Date.parse(entry.cachedAt) + CACHE_TTL_MS,
     });
 }
 
@@ -166,7 +178,7 @@ async function readFileCache(address: string): Promise<CachedStatsEntry | null> 
             return null;
         }
 
-        if (!parsed.cachedAt || Date.now() - new Date(parsed.cachedAt).getTime() > CACHE_TTL_MS) {
+        if (getCacheAge(parsed) >= STALE_CACHE_MAX_AGE_MS) {
             return null;
         }
 
@@ -174,6 +186,11 @@ async function readFileCache(address: string): Promise<CachedStatsEntry | null> 
     } catch {
         return null;
     }
+}
+
+function getCacheAge(entry: CachedStatsEntry): number {
+    const age = Date.now() - Date.parse(entry.cachedAt);
+    return Number.isFinite(age) && age >= 0 ? age : Infinity;
 }
 
 async function writeFileCache(address: string, entry: CachedStatsEntry): Promise<void> {

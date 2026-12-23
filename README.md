@@ -2,7 +2,7 @@
 
 Base Stats is a mobile-friendly Base wallet activity checker built with Next.js.
 
-It uses the free public Blockscout Base API as the primary data provider and returns real wallet activity metrics through `GET /api/stats/[address]`.
+It loads indexed Base transaction history through `GET /api/stats/[address]`.
 
 The app also includes an unofficial Base Score based on wallet activity. It is not related to any token, reward, airdrop, eligibility system, or official Base ranking.
 
@@ -21,11 +21,19 @@ The app also includes an unofficial Base Score based on wallet activity. It is n
 - Next.js App Router
 - TypeScript
 - Tailwind CSS
-- Blockscout Base API for free public data
+- Blockscout and optional Ankr Advanced API for indexed wallet history
 
 ## Data Provider
 
-- Blockscout Base API
+Blockscout is queried first. Its [hosted Base API requires a paid plan](https://docs.blockscout.com/base-api), so public explorer requests can be denied. Configure the server fallback before deploying:
+
+1. Sign in to [Ankr](https://www.ankr.com/rpc/) on [Freemium](https://www.ankr.com/docs/rpc-service/service-plans/). Use only the API key from the Advanced API endpoint, not the whole URL. No wallet private key or transaction signature is needed.
+2. Set `ANKR_API_KEY` in Vercel Project Settings > Environment Variables for Production, or in ignored `.env.local` for local testing. Never use a `NEXT_PUBLIC_` prefix. Deploy the updated code after saving the variable.
+3. Check a known active Base wallet. Look for HTTP 200 and `method: "ankr"` in the server logs on a cache miss when Blockscout denies access. If the free account rejects the method, check permissions and limits rather than enabling billing.
+
+With the key set, an unavailable or incomplete Blockscout txlist triggers [ankr_getTransactionsByAddress](https://www.ankr.com/docs/api-reference/aapi/query-api/) for Base only. The provider counts unique direct transactions, including failures, and calculates activity from successful transactions. It rejects unfinished scans (10 pages of 1,000, 18 seconds total for Ankr) instead of scoring partial results. Without the key the original Blockscout v2 fallback remains available.
+
+Results are cached for 30 minutes. If live history fails, a previously cached txlist or Ankr result up to 24 hours old can be shown with a warning. Server memory does not survive cold starts. The file cache is local development only.
 
 ## Important Disclaimer
 
@@ -50,6 +58,7 @@ npm run dev -- --webpack
 ## Environment Variables
 
 ```bash
+ANKR_API_KEY=
 NEXT_PUBLIC_CHECKIN_CONTRACT_ADDRESS=TBD
 NEXT_PUBLIC_CHECKIN_CHAIN_ID=84532
 NEXT_PUBLIC_BASE_BUILDER_CODE=bc_bh8kp8yz
@@ -63,6 +72,13 @@ If `NEXT_PUBLIC_BASE_BUILDER_CODE` is present, the Daily Check-in write transact
 the ERC-8021 attribution suffix for Base Builder Code tracking.
 
 ## Checks
+
+Run the offline provider tests:
+
+```bash
+npx --no-install tsc tests/walletHistory.test.ts --outDir .cache/tests --module commonjs --target es2022 --esModuleInterop --skipLibCheck --strict
+node --test .cache/tests/tests/walletHistory.test.js
+```
 
 Run lint:
 
@@ -85,16 +101,13 @@ npm run build
 
 ## Notes
 
-- `/api/stats/[address]` uses Blockscout as the free public provider for Base wallet activity
-- The production stats path uses Blockscout's faster Etherscan-compatible `txlist` endpoint
-- Blockscout `/api/v2` pagination is kept as a capped fallback for resilience
 - CDP debug helpers may still exist under `/api/debug`, but CDP is not used in the normal stats flow
 - API debug routes are intentionally grouped under `/api/debug`
 
 ## Base Builder Notes
 
 - Base Stats is designed as a small Base App-ready wallet activity checker.
-- It uses the Blockscout Base API for wallet stats.
+- Wallet stats use Blockscout with optional Ankr fallback.
 - Base Score is unofficial.
 - Daily Check-in is the first optional onchain action for Base Stats.
 - Future steps: Base Dashboard registration, Builder Codes / attribution research, and Base App testing.

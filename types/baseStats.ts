@@ -67,6 +67,7 @@ export interface BaseScoreResult {
 export interface BaseWalletActivityResult {
     activity: BaseWalletActivity;
     method:
+        | "ankr"
         | "txlist"
         | "v2-fallback"
         | "counters-only"
@@ -79,19 +80,13 @@ export interface BaseWalletActivityResult {
     transactionsProcessed: number;
 }
 
-export type BaseStatsCacheSource = "memory" | "file" | "fresh";
+export type BaseStatsCacheSource = "memory" | "file" | "fresh" | "stale";
 
 export interface BaseStatsResult {
     stats: BaseStats;
     cacheSource: BaseStatsCacheSource;
-    method:
-        | "txlist"
-        | "v2-fallback"
-        | "counters-only"
-        | "partial"
-        | "empty-wallet"
-        | "cdp"
-        | "cache";
+    cachedAt: string;
+    method: BaseWalletActivityResult["method"] | "cache";
     attempts: number;
     fallbackReason?: string;
     pagesFetched: number;

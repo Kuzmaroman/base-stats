@@ -30,7 +30,10 @@ type CachedWalletActivity = {
 const walletActivityCache = new Map<string, CachedWalletActivity>();
 
 export class BlockscoutAnalyticsProvider implements BaseAnalyticsProvider {
-    constructor(private readonly client: BlockscoutClient = new BlockscoutClient()) {}
+    constructor(
+        private readonly client: BlockscoutClient = new BlockscoutClient(),
+        private readonly fallback?: BaseAnalyticsProvider,
+    ) {}
 
     async getWalletActivity(address: string): Promise<BaseWalletActivityResult> {
         const normalizedAddress = normalizeAddress(address);
@@ -56,13 +59,39 @@ export class BlockscoutAnalyticsProvider implements BaseAnalyticsProvider {
         const txListResponse = getSettledValue(txListResult);
         const txListItems = unwrapTxListResultSafe(txListResponse);
 
+        // Prefer complete indexed history over a capped v2 scan or counters alone.
+        const counterCount = toNumber(counters?.transactions_count);
+        const needsHistory = !txListItems.ok || txListItems.value.length >= 10000
+            || counterCount > txListItems.value.length;
+        if (this.fallback && needsHistory) {
+            const result = await this.fallback.getWalletActivity(normalizedAddress);
+            if (result.activity.transactionCount === 0 && counterCount > 0) {
+                throw new BlockscoutApiError("Wallet counters conflict with empty history.");
+            }
+            return {
+                ...result,
+                fallbackReason: txListItems.ok ? "Incomplete Blockscout history" : "Blockscout txlist unavailable",
+            };
+        }
+
+        if (
+            countersResult.status === "rejected" &&
+            countersResult.reason instanceof BlockscoutApiError &&
+            countersResult.reason.accessDenied &&
+            txListResult.status === "rejected" &&
+            txListResult.reason instanceof BlockscoutApiError &&
+            txListResult.reason.accessDenied
+        ) {
+            throw txListResult.reason;
+        }
+
         if (txListItems.ok) {
             const successfulTransactions = txListItems.value.filter(isSuccessfulTxListTransaction);
             const transactionCount = txListItems.value.length === 0
                 ? 0
                 : counters
                     ? toNumber(counters.transactions_count)
-                    : successfulTransactions.length;
+                    : txListItems.value.length;
             const activity = buildWalletActivityFromTxList(
                 transactionCount,
                 txListItems.value,
@@ -251,7 +280,7 @@ export class BlockscoutAnalyticsProvider implements BaseAnalyticsProvider {
     }
 }
 
-function buildWalletActivityFromTxList(
+export function buildWalletActivityFromTxList(
     transactionCount: number,
     transactions: BlockscoutTxListItem[],
 ): BaseWalletActivity {

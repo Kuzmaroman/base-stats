@@ -50,6 +50,7 @@ export default function Home() {
   const latestCheckInTransactionStateRef = useRef<CheckInTransactionState>("idle");
   const [address, setAddress] = useState("");
   const [stats, setStats] = useState<BaseStats | null>(null);
+  const [staleStatsSince, setStaleStatsSince] = useState<string | null>(null);
   const [error, setError] = useState<string>("");
   const [isLoading, setIsLoading] = useState(false);
   const [isPending, startTransition] = useTransition();
@@ -378,6 +379,7 @@ export default function Home() {
           }
 
           startTransition(() => {
+            setStaleStatsSince(response.headers.get("X-Base-Stats-Stale-Since"));
             setStats(payload as BaseStats);
           });
           return;
@@ -396,6 +398,7 @@ export default function Home() {
       }
     } catch (fetchError) {
       setStats(null);
+      setStaleStatsSince(null);
       setError(
         fetchError instanceof Error
           ? normalizeStatsErrorMessage(fetchError.message)
@@ -554,6 +557,7 @@ export default function Home() {
     setWalletChainId(null);
     setAddress("");
     setStats(null);
+    setStaleStatsSince(null);
     setError("");
     setCopyState("idle");
     setShareFeedbackMessage("");
@@ -838,6 +842,12 @@ export default function Home() {
           ) : null}
         </section>
 
+        {stats && staleStatsSince ? (
+          <p role="status" className="mb-4 rounded-2xl border border-amber-400/20 bg-amber-400/10 px-4 py-3 text-sm text-amber-100">
+            Showing saved wallet stats from {formatDate(staleStatsSince)}. Live history is unavailable.
+          </p>
+        ) : null}
+
         {stats ? (
           <div className="grid w-full gap-4 lg:grid-cols-[1.28fr_0.72fr]">
             <section className="w-full rounded-[28px] border border-blue-400/20 bg-[linear-gradient(135deg,rgba(0,82,255,0.22),rgba(7,16,31,0.92))] p-5 shadow-[0_20px_60px_rgba(0,82,255,0.18)] sm:p-6 md:p-7">
@@ -1034,7 +1044,7 @@ export default function Home() {
           </p>
           <div className="mt-3 flex flex-col gap-2 text-xs uppercase tracking-[0.18em] text-slate-400 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
             <span>Built on Base</span>
-            <span>Data from Blockscout</span>
+            <span>Base network activity</span>
             <span>Unofficial community tool</span>
           </div>
         </footer>
@@ -1290,7 +1300,7 @@ function LoadingState({
           {retryAttempt > 0 ? (
             <div className="mt-3 space-y-1 text-xs leading-5 text-slate-300">
               <p>Still checking Base activity...</p>
-              <p>Blockscout is taking a little longer than usual.</p>
+              <p>Wallet history is taking a little longer than usual.</p>
               <p>First scan can take longer. Retrying automatically...</p>
             </div>
           ) : null}
